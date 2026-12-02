@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ASCII Aquarium</title>
+<style>
+:root{color-scheme:dark;--deep:#000;--mid:#000;--top:#000;--ui:#d3f1ea;--dim:#80b5b0;--accent:#f2b84b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+body{height:100%;margin:0;overflow:hidden;background:var(--deep);color:var(--ui);font-family:ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace}
+#tank{position:fixed;inset:0;background:linear-gradient(180deg,var(--top),var(--mid) 45%,var(--deep))}
+#tank canvas{position:absolute;inset:0;display:block;width:100%;height:100%;will-change:transform}
+#hud{position:fixed;left:12px;top:calc(env(safe-area-inset-top,0px) + 10px);display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:14px}
+#hud button{background:none;border:0;padding:6px 2px;font:inherit;color:var(--accent);cursor:pointer}
+#hud button::before{content:"[ "}#hud button::after{content:" ]"}
+#hud button:hover{color:#fff}
+#hud button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#panel{position:fixed;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 12px);display:grid;gap:10px;padding:12px 14px;font-size:13px;background:rgba(10,20,24,.94);border:1px solid var(--dim);max-width:calc(100vw - 24px)}
+#panel[hidden]{display:none}
+#panel label{display:flex;justify-content:space-between;align-items:center;gap:16px}
+#panel select{font:inherit;color:var(--ui);background:var(--deep);border:1px solid var(--dim);padding:3px 6px}
+#panel select:focus-visible,#panel input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#panel input[type=range]{width:110px;vertical-align:middle;accent-color:var(--accent)}
+#panel output{display:inline-block;min-width:4.5em;text-align:right}
+</style>
+</head>
+<body>
+<div id="tank"><canvas id="bg" aria-hidden="true"></canvas><canvas id="c" aria-label="ASCII aquarium" role="img"></canvas></div>
+<div id="hud">
+  <button id="add" type="button">Add fish</button>
+  <button id="rm" type="button">Remove fish</button>
+  <button id="snd" type="button" aria-pressed="false">Sound: off</button>
+  <button id="cust" type="button" aria-expanded="false" aria-controls="panel">Customize</button>
+  <span id="stat" aria-live="polite"></span>
+</div>
+<div id="panel" hidden>
+  <label>Water <select id="o-water"><option value="black">Black</option><option value="ocean">Ocean</option><option value="lagoon">Lagoon</option><option value="midnight">Midnight</option><option value="tea">Tea</option></select></label>
+  <label>Floor <select id="o-floor"><option value="sand">Sand</option><option value="pebbles">Pebbles</option><option value="gravel">Gravel</option><option value="coral">Pink coral</option><option value="shells">Shells</option><option value="crystal">Crystals</option><option value="mud">Mud</option></select></label>
+  <label>Plant style <select id="o-plant"><option value="seaweed">Seaweed</option><option value="kelp">Kelp</option><option value="grass">Grass</option><option value="coral">Coral</option></select></label>
+  <label>Plants <select id="o-plants"><option value="0">None</option><option value="1">Some</option><option value="2">Lots</option></select></label>
+  <label>Decoration <select id="o-decor"><option value="none">None</option><option value="castle">Castle</option><option value="chest">Treasure chest</option><option value="anchor">Anchor</option><option value="wreck">Shipwreck</option><option value="rocks">Rocks</option></select></label>
+  <label>Bubbles <input id="o-bubbles" type="checkbox"></label>
+  <label>Performance <select id="o-perf"><option value="auto">Auto</option><option value="low">Low power (Pi Zero)</option><option value="medium">Medium (Pi 4)</option><option value="full">Full</option></select></label>
+  <label>Frame rate <span><input id="o-fps" type="range" min="10" max="60" step="5"> <output id="o-fps-v"></output></span></label>
+</div>
+<script>
+const FONT='ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace';
+const bgc=document.getElementById('bg'),bctx=bgc.getContext('2d');
+const cv=document.getElementById('c'),ctx=cv.getContext('2d'),stat=document.getElementById('stat');
+let W,H,dpr,fs,cw,rh,cols=0,rows=0,floorY,time=0,last=0,bgT=-9,statT=0,note='',T=null;
+let fish=[],bubbles=[],weeds=[],sand=[];
+
+const MIR={'(':')',')':'(','<':'>','>':'<','/':'\\','\\':'/','{':'}','}':'{','[':']',']':'['};
+const mirror=l=>{const w=Math.max(...l.map(s=>s.length));return l.map(s=>[...s.padEnd(w)].reverse().map(c=>MIR[c]||c).join(''))};
+const SP={R:'><(((0>',L:mirror(['><(((0>'])[0],w:7,speed:5};
+const COLORS=['#ff9f43','#4dd0e1','#ff7aa8','#ffd84d','#b79cff','#7ee081'];
+const WATER={black:['#000000','#000000','#000000'],ocean:['#0f5563','#09323d','#04171e'],lagoon:['#1d8a8a','#0d5560','#052a33'],midnight:['#1c2a5e','#0f1838','#05081a'],tea:['#6b4a1f','#3a2812','#1a1106']};
+const FLOORS={sand:{set:'.,:`.',color:'#c8a96a'},pebbles:{set:'oO0o.',color:'#9aa3a8'},gravel:{set:':;,.:',color:'#8a7f78'},coral:{set:'.*,`*',color:'#e79bb6'},shells:{set:'c~o.`',color:'#e8d9c0'},crystal:{set:'*+.`*',color:'#7fd0ff'},mud:{set:'~,.;:',color:'#6b5a46'}};
+const PLANTS={
+  seaweed:{chars:['(',')'],anim:true,body:'#2f8f55',tip:'#6fcf7a',min:3,max:8,sway:1},
+  kelp:{chars:['/','\\'],anim:true,body:'#7a8f2f',tip:'#c3d96a',min:6,max:14,sway:1.6},
+  grass:{chars:['\\','|','/'],anim:true,body:'#4aa84a',tip:'#9be07a',min:2,max:4,sway:.6},
+  coral:{chars:['#','Y','Y','V'],anim:false,body:'#d9667f',tip:'#ffb0c4',min:3,max:4,sway:0}
+};
+const DECOR={none:null,
+  castle:{color:'#8fa0b3',l:['[]_[]_[]','|      |','|__/\\__|']},
+  chest:{color:'#c89a4a',l:[' .---. ','|_[$]_|']},
+  anchor:{color:'#9fb4c2',l:[' _O_ ','  |  ','\\_|_/',' \\_/ ']},
+  wreck:{color:'#a07a52',l:['   |\\    ','   | \\   ',' __|__\\__','\\_______/']},
+  rocks:{color:'#7d868c',l:['  ___  ',' /   \\ ','/_____\\']}};
+const cfg={water:'black',floor:'sand',plants:1,plant:'seaweed',decor:'castle',bubbles:true,perf:'auto',fps:null};
+const rnd=(a,b)=>a+Math.random()*(b-a);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+const TIERS={
+  low:{fps:20,dpr:1,px:2.1e6,gap:46,bg:.25,fishCap:10,bubCap:30,vent:.6,n0:5},
+  medium:{fps:30,dpr:1,px:2.2e6,gap:29,bg:.125,fishCap:24,bubCap:70,vent:.9,n0:8},
+  full:{fps:60,dpr:2,px:1e12,gap:0,bg:.066,fishCap:99,bubCap:120,vent:1.2,n0:10}
+};
+function detectTier(){
+  const n=navigator,ua=n.userAgent||'';
+  const cores=n.hardwareConcurrency||4,mem=n.deviceMemory||4;
+  if(mem<=1||cores<=2||/armv6/i.test(ua))return 'low';
+  if(/armv|aarch64/i.test(ua)&&!/Android|iPhone|iPad|Mac/i.test(ua))return 'medium';
+  return 'full';
+}
+function resize(){
+  const oc=cols,or=rows;
+  T=TIERS[cfg.perf==='auto'?detectTier():cfg.perf];
+  W=innerWidth;H=innerHeight;dpr=Math.min(T.dpr,devicePixelRatio||1);if(W*H*dpr*dpr>T.px)dpr=Math.sqrt(T.px/(W*H));
+  fs=Math.max(11,Math.min(26,W/90/.6));
+  for(const [c,x] of [[bgc,bctx],[cv,ctx]]){
+    c.width=Math.round(W*dpr);c.height=Math.round(H*dpr);
+    x.setTransform(dpr,0,0,dpr,0,0);x.font=fs+'px '+FONT;x.textBaseline='top';
+  }
+  cw=ctx.measureText('M').width;rh=fs*1.2;
+  cols=Math.max(30,Math.floor(W/cw));rows=Math.max(14,Math.floor(H/rh));floorY=rows-2;
+  if(oc){
+    const sx=cols/oc,sy=rows/or;
+    for(const f of fish){f.x*=sx;f.y*=sy;f.ty*=sy}
+    for(const b of bubbles){b.x*=sx;b.y*=sy}
+  }
+  buildScenery();
+}
+function buildScenery(){
+  weeds=[];
+  const P=PLANTS[cfg.plant],n=Math.floor(cols/11)*cfg.plants;
+  for(let i=0;i<n;i++)weeds.push({x:Math.floor((i+.3+Math.random()*.4)*cols/n),h:Math.max(2,Math.floor(rnd(P.min,Math.min(P.max,rows*.4)))),ph:rnd(0,6)});
+  sand=[];
+  const set=FLOORS[cfg.floor].set;
+  for(let r=0;r<2;r++){let s='';for(let c=0;c<cols;c++)s+=Math.random()<.6?set[Math.floor(Math.random()*set.length)]:' ';sand.push(s)}
+  bgT=-9;
+}
+function applyTheme(){const t=WATER[cfg.water],r=document.documentElement.style;r.setProperty('--top',t[0]);r.setProperty('--mid',t[1]);r.setProperty('--deep',t[2])}
+function saveCfg(){try{localStorage.setItem('ascii-tank2',JSON.stringify(cfg))}catch(e){}}
+function applyCfg(){applyTheme();buildScenery();saveCfg()}
+function loadCfg(){
+  try{Object.assign(cfg,JSON.parse(localStorage.getItem('ascii-tank2')||'{}'))}catch(e){}
+  if(!WATER[cfg.water])cfg.water='black';
+  if(!FLOORS[cfg.floor])cfg.floor='sand';
+  if(!PLANTS[cfg.plant])cfg.plant='seaweed';
+  if(!(cfg.plants>=0&&cfg.plants<=2))cfg.plants=1;
+  if(!(cfg.decor in DECOR))cfg.decor='none';
+  if(!['auto','low','medium','full'].includes(cfg.perf))cfg.perf='auto';
+  if(!(cfg.fps>=10&&cfg.fps<=60))cfg.fps=null;
+  cfg.bubbles=cfg.bubbles!==false;
+}
+
+// audio
+let ac=null,master=null,soundOn=false,lastB=0,lastT=0;
+function startAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'playback'});
+  master=ac.createGain();master.gain.value=0;master.connect(ac.destination);
+  const len=ac.sampleRate*4,buf=ac.createBuffer(1,len,ac.sampleRate),d=buf.getChannelData(0);
+  let l=0;for(let i=0;i<len;i++){l=(l+.02*(Math.random()*2-1))/1.02;d[i]=l*3.5}
+  const src=ac.createBufferSource();src.buffer=buf;src.loop=true;
+  const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=380;
+  const amb=ac.createGain();amb.gain.value=.5;
+  const lfo=ac.createOscillator(),lg=ac.createGain();lfo.frequency.value=.12;lg.gain.value=120;
+  lfo.connect(lg);lg.connect(lp.frequency);lfo.start();
+  src.connect(lp);lp.connect(amb);amb.connect(master);src.start();
+}
+function tone(f0,f1,peak,att,dur){
+  const t=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();
+  o.frequency.setValueAtTime(f0,t);o.frequency.exponentialRampToValueAtTime(f1,t+dur*.6);
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(peak,t+att);g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+  o.connect(g);g.connect(master);o.start(t);o.stop(t+dur+.02);
+}
+function blip(p){
+  if(!soundOn||!ac||Math.random()>p||time-lastB<.15)return;
+  lastB=time;const f=rnd(450,900);tone(f,f*1.8,.06,.01,.14);
+}
+function thunk(){
+  if(!soundOn||!ac||time-lastT<.1)return;
+  lastT=time;tone(180,80,.12,.005,.18);
+}
+
+const hit=(a,b)=>Math.abs(a.y-b.y)<.9&&a.x<b.x+SP.w+1&&b.x<a.x+SP.w+1;
+function newFish(){
+  const f={color:COLORS[Math.floor(Math.random()*COLORS.length)],x:0,y:0,dir:Math.random()<.5?1:-1,speed:SP.speed*rnd(.8,1.3),t:0,ty:0,vy:0,ph:rnd(0,6)};
+  for(let i=0;i<40;i++){f.x=rnd(2,cols-SP.w-2);f.y=rnd(2,floorY-2);if(!fish.some(o=>hit(f,o)))break}
+  f.ty=f.y;f.vx=f.dir*f.speed;return f;
+}
+function addFish(){
+  const cap=Math.min(T.fishCap,Math.max(8,Math.floor(cols*rows/220)));
+  if(fish.length>=cap){note='The tank is full.';return}
+  note='';fish.push(newFish());
+}
+function removeFish(){
+  const f=fish.pop();
+  if(f){burst(f.x+SP.w/2,f.y);note=''}
+}
+function pushBubble(o){if(bubbles.length<T.bubCap)bubbles.push(o)}
+function burst(x,y){
+  if(!cfg.bubbles)return;blip(1);
+  for(let i=0;i<3;i++)pushBubble({x,y,v:rnd(3,6),ph:rnd(0,6),s:Math.floor(rnd(0,3))});
+}
+
+function update(dt){
+  for(const f of fish){
+    f.t-=dt;
+    if(f.t<=0){f.t=rnd(2,6);f.ty=clamp(f.y+rnd(-6,6),1,floorY-1);if(Math.random()<.3)f.dir*=-1}
+    f.vx+=(f.dir*f.speed-f.vx)*Math.min(1,dt*2.5);
+    f.x+=f.vx*dt;
+    if(f.x<1){f.x=1;f.dir=1;f.vx=Math.abs(f.vx)*.5}
+    if(f.x+SP.w>cols-1){f.x=cols-1-SP.w;f.dir=-1;f.vx=-Math.abs(f.vx)*.5}
+    f.vy+=((f.ty-f.y)*.4-f.vy)*Math.min(1,dt*2);
+    f.vy=clamp(f.vy,-1,1);
+    f.y=clamp(f.y+f.vy*dt,1,floorY-1);
+    if(cfg.bubbles&&Math.random()<dt*.25)pushBubble({x:f.vx>0?f.x+SP.w:f.x,y:f.y,v:rnd(3,6),ph:rnd(0,6),s:0});
+  }
+  // fish bump into each other
+  for(let i=0;i<fish.length;i++)for(let j=i+1;j<fish.length;j++){
+    let a=fish[i],b=fish[j];
+    if(Math.abs(a.y-b.y)>=.9)continue;
+    if(a.x>b.x){const t=a;a=b;b=t}
+    const ov=a.x+SP.w-b.x;
+    if(ov<=0)continue;
+    const bumped=a.vx>0||b.vx<0;
+    const push=ov/2+.02;
+    a.x=Math.max(1,a.x-push);b.x=Math.min(cols-1-SP.w,b.x+push);
+    if(a.vx>0){a.vx=-a.vx*.7;a.dir=-1}
+    if(b.vx<0){b.vx=-b.vx*.7;b.dir=1}
+    a.vy+=rnd(-.8,.8);b.vy+=rnd(-.8,.8);
+    if(bumped){burst((a.x+SP.w+b.x)/2,a.y);thunk()}
+  }
+  if(cfg.bubbles)for(const vx of [.18,.5,.82])if(Math.random()<dt*T.vent){pushBubble({x:cols*vx,y:floorY-1,v:rnd(3,7),ph:rnd(0,6),s:Math.floor(rnd(0,3))});blip(.35)}
+  let k=0;
+  for(const b of bubbles){b.y-=b.v*dt;if(b.y>1)bubbles[k++]=b}
+  bubbles.length=k;
+}
+
+// background layer: redrawn a few times per second only
+function drawBg(){
+  bctx.clearRect(0,0,W,H);
+  let s='';for(let i=0;i<cols;i++)s+=Math.floor(i/2+time*2)%2?'~':'-';
+  bctx.fillStyle='rgba(170,235,245,.4)';bctx.fillText(s,0,0);
+  const D=DECOR[cfg.decor];
+  if(D){bctx.fillStyle=D.color;const dx=Math.floor(cols*.68);D.l.forEach((ln,i)=>bctx.fillText(ln,dx*cw,(floorY-D.l.length+i)*rh))}
+  const P=PLANTS[cfg.plant];
+  for(const w of weeds){
+    for(let k=0;k<w.h;k++){
+      const sway=Math.sin(time*1.1+w.ph+k*.5)*k*.22*P.sway;
+      const ch=P.anim?P.chars[(k+Math.floor(time*1.3+w.ph))%P.chars.length]:P.chars[k%P.chars.length];
+      bctx.fillStyle=k>w.h-3?P.tip:P.body;
+      bctx.fillText(ch,(w.x+sway)*cw,(floorY-1-k)*rh);
+    }
+  }
+  bctx.fillStyle=FLOORS[cfg.floor].color;bctx.globalAlpha=.6;
+  sand.forEach((r,i)=>bctx.fillText(r,0,(floorY+i)*rh));
+  bctx.globalAlpha=1;
+}
+// foreground layer: fish and bubbles every frame
+function drawFg(){
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle='rgba(190,240,250,.75)';
+  for(const b of bubbles)ctx.fillText('.oO'[b.s]||'o',(b.x+Math.sin(time*2+b.ph)*.6)*cw,b.y*rh);
+  for(const f of fish){
+    ctx.fillStyle=f.color;
+    ctx.fillText(f.vx>0?SP.R:SP.L,f.x*cw,(f.y+Math.sin(time*2+f.ph)*.12)*rh);
+  }
+}
+
+function frame(t){
+  requestAnimationFrame(frame);
+  const fps=cfg.fps||T.fps;if(fps<60&&t-last<1000/fps-4)return;
+  const dt=Math.min(.15,(t-last)/1000||0);last=t;time+=dt;
+  update(dt);
+  if(time-bgT>T.bg){bgT=time;drawBg()}
+  drawFg();
+  statT-=dt;
+  if(statT<=0){statT=.5;stat.textContent=fish.length?`${fish.length} fish. ${note}`:'No fish. Add fish to start again.'}
+}
+
+addEventListener('resize',resize);
+document.getElementById('add').addEventListener('click',addFish);
+document.getElementById('rm').addEventListener('click',removeFish);
+const sndBtn=document.getElementById('snd');
+sndBtn.addEventListener('click',()=>{
+  soundOn=!soundOn;
+  if(soundOn&&!ac){try{startAudio()}catch(e){soundOn=false;ac=null}}
+  if(ac){if(soundOn)ac.resume();master.gain.setTargetAtTime(soundOn?.22:0,ac.currentTime,.4)}
+  sndBtn.textContent='Sound: '+(soundOn?'on':'off');sndBtn.setAttribute('aria-pressed',soundOn);
+});
+document.addEventListener('visibilitychange',()=>{if(!ac)return;if(document.hidden)ac.suspend();else if(soundOn)ac.resume()});
+const panel=document.getElementById('panel'),cust=document.getElementById('cust');
+cust.addEventListener('click',()=>{const open=panel.hidden;panel.hidden=!open;cust.setAttribute('aria-expanded',open)});
+const OPT={water:'o-water',floor:'o-floor',plant:'o-plant',plants:'o-plants',decor:'o-decor',perf:'o-perf'};
+const fpsEl=document.getElementById('o-fps'),fpsOut=document.getElementById('o-fps-v');
+function syncFps(){const v=cfg.fps||(T&&T.fps)||30;fpsEl.value=v;fpsOut.textContent=v+' fps'}
+fpsEl.addEventListener('input',e=>{cfg.fps=+e.target.value;syncFps();saveCfg()});
+function syncUI(){for(const k in OPT)document.getElementById(OPT[k]).value=cfg[k];document.getElementById('o-bubbles').checked=cfg.bubbles}
+for(const k in OPT)document.getElementById(OPT[k]).addEventListener('change',e=>{
+  cfg[k]=k==='plants'?+e.target.value:e.target.value;
+  if(k==='perf'){cfg.fps=null;saveCfg();resize();syncFps()}else applyCfg();
+});
+document.getElementById('o-bubbles').addEventListener('change',e=>{cfg.bubbles=e.target.checked;applyCfg()});
+addEventListener('keydown',e=>{
+  if(['BUTTON','SELECT','INPUT'].includes(e.target.tagName))return;
+  if(e.key==='a'||e.key==='A')addFish();
+});
+
+loadCfg();applyTheme();syncUI();
+resize();syncFps();
+const n0=Math.max(4,Math.min(T.n0,Math.round(cols*rows/450)));
+for(let i=0;i<n0;i++)fish.push(newFish());
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

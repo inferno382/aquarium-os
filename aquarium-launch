@@ -1,0 +1,11 @@
+#!/bin/sh
+# Opens the ASCII aquarium full screen in Chromium.
+URL="file:///opt/aquarium/ascii-aquarium.html"
+for b in chromium chromium-browser; do
+  if command -v "$b" >/dev/null 2>&1; then
+    exec "$b" --kiosk --noerrdialogs --disable-infobars --no-first-run \
+      --disable-session-crashed-bubble --password-store=basic "$URL"
+  fi
+done
+echo "Chromium not found" >&2
+exit 1
