@@ -1,0 +1,50 @@
+name: Build aquarium image
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "stage-aquarium/**"
+      - ".github/workflows/build-image.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Make stage scripts executable
+        run: |
+          chmod +x stage-aquarium/prerun.sh
+          chmod +x stage-aquarium/01-aquarium/00-run.sh
+          chmod +x stage-aquarium/01-aquarium/files/aquarium-launch
+
+      - name: Build Raspberry Pi OS image
+        id: build
+        uses: usimd/pi-gen-action@v1
+        with:
+          image-name: aquarium-os
+          stage-list: stage0 stage1 stage2 stage3 ./stage-aquarium
+          release: trixie
+          hostname: aquarium
+          compression: xz
+          increase-runner-disk-size: true
+          verbose-output: true
+          locale: en_US.UTF-8
+          keyboard-keymap: us
+          keyboard-layout: English (US)
+          timezone: Etc/UTC
+          wpa-country: US
+          username: pi
+          password: ${{ secrets.PI_PASSWORD }}
+          enable-ssh: ${{ secrets.PI_PASSWORD != '' && '1' || '0' }}
+          disable-first-boot-user-rename: 1
+          enable-cloud-init: 1
+
+      - name: Upload image
+        uses: actions/upload-artifact@v4
+        with:
+          name: aquarium-os-image
+          path: ${{ steps.build.outputs.image-path }}
+          retention-days: 14
