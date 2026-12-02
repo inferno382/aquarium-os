@@ -1,0 +1,62 @@
+name: Build aquarium image
+
+on:
+  workflow_dispatch:          # lets you start a build by hand from the Actions tab
+  push:
+    branches: [main]
+    paths:
+      - "stage-aquarium/**"
+      - ".github/workflows/build-image.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Files uploaded through the GitHub website lose their "executable" flag,
+      # and pi-gen silently skips scripts that are not executable.
+      - name: Make stage scripts executable
+        run: |
+          chmod +x stage-aquarium/prerun.sh
+          chmod +x stage-aquarium/01-aquarium/00-run.sh
+          chmod +x stage-aquarium/01-aquarium/files/aquarium-launch
+
+      - name: Build Raspberry Pi OS image
+        id: build
+        uses: usimd/pi-gen-action@v1
+        with:
+          image-name: aquarium-os
+          # Minimal desktop (stage3) plus our own stage
+          stage-list: stage0 stage1 stage2 stage3 ./stage-aquarium
+          release: trixie
+          hostname: aquarium
+          compression: xz
+          increase-runner-disk-size: true
+          verbose-output: true
+
+          # Regional settings. Change these to match where you live.
+          locale: en_US.UTF-8
+          keyboard-keymap: us
+          keyboard-layout: English (US)
+          timezone: Etc/UTC
+          wpa-country: US
+
+          # Login account. With no PI_PASSWORD secret the account is locked
+          # (no password login, no SSH) and the Pi just runs the aquarium.
+          # Add a PI_PASSWORD secret in the repository settings to enable
+          # login as user "pi" and SSH.
+          username: pi
+          password: ${{ secrets.PI_PASSWORD }}
+          enable-ssh: ${{ secrets.PI_PASSWORD != '' && '1' || '0' }}
+          disable-first-boot-user-rename: 1
+
+          # Lets you set Wi-Fi by editing network-config on the boot partition
+          enable-cloud-init: 1
+
+      - name: Upload image
+        uses: actions/upload-artifact@v4
+        with:
+          name: aquarium-os-image
+          path: ${{ steps.build.outputs.image-path }}
+          retention-days: 14
