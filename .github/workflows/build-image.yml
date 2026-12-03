@@ -30,7 +30,7 @@ jobs:
           release: trixie
           hostname: aquarium
           compression: xz
-          increase-runner-disk-size: true
+          increase-runner-disk-size: false
           verbose-output: true
           locale: en_US.UTF-8
           keyboard-keymap: us
