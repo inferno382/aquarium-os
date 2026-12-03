@@ -10,7 +10,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -38,10 +38,9 @@ jobs:
           timezone: Etc/UTC
           wpa-country: US
           username: pi
-          password: ${{ secrets.PI_PASSWORD }}
+          password: ${{ secrets.PI_PASSWORD || 'aquarium' }}
           enable-ssh: ${{ secrets.PI_PASSWORD != '' && '1' || '0' }}
           disable-first-boot-user-rename: 1
-          enable-cloud-init: 1
 
       - name: Upload image
         uses: actions/upload-artifact@v4
