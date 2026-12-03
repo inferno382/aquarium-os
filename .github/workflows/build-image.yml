@@ -25,6 +25,7 @@ jobs:
         uses: usimd/pi-gen-action@v1
         with:
           image-name: aquarium-os
+          pi-gen-version: 2026-06-18-raspios-trixie-arm64
           stage-list: stage0 stage1 stage2 stage3 ./stage-aquarium
           release: trixie
           hostname: aquarium
